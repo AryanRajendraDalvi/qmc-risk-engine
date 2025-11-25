@@ -1,6 +1,12 @@
+import os
+# Fix for joblib on Windows (avoids wmic error)
+os.environ['LOKY_MAX_CPU_COUNT'] = '1'
+
 from flask import Flask, render_template, request, jsonify
 from qmc_engine import QMCRiskEngine
+from ml_engine import MLEngine
 import numpy as np
+import pandas as pd
 import yfinance as yf
 
 app = Flask(__name__)
@@ -38,7 +44,9 @@ def simulate():
         engine.fetch_data()
         
         final_values = engine.simulate(horizon, n_sims)
-        var_95, cvar_95 = engine.get_metrics(confidence_lvl=0.95)
+        
+        # Get comprehensive risk metrics
+        all_metrics = engine.get_all_risk_metrics()
         
         # Prepare data for histogram
         # We'll send the raw P&L data or a histogram representation. 
@@ -52,8 +60,11 @@ def simulate():
         simulation_paths = engine.simulated_paths.tolist() if engine.simulated_paths is not None else []
         
         response_data = {
-            'var_95': var_95,
-            'cvar_95': cvar_95,
+            # Legacy metrics for backward compatibility
+            'var_95': all_metrics['var_95'],
+            'cvar_95': all_metrics['cvar_95'],
+            # All risk metrics
+            'risk_metrics': all_metrics,
             'pnl_data': pnl_data,
             'capital': engine.capital,
             'horizon': horizon,
@@ -84,19 +95,11 @@ def simulate():
 @app.route('/api/market-data', methods=['GET'])
 def market_data():
     try:
-        # Top 50 Indian Companies (NIFTY 50 approx)
-        tickers = [
-            "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "BHARTIARTL.NS", 
-            "SBIN.NS", "INFY.NS", "LICINDIA.NS", "ITC.NS", "HINDUNILVR.NS", 
-            "LT.NS", "BAJFINANCE.NS", "HCLTECH.NS", "MARUTI.NS", "SUNPHARMA.NS", 
-            "ADANIENT.NS", "KOTAKBANK.NS", "TITAN.NS", "ONGC.NS", "TATAMOTORS.NS", 
-            "NTPC.NS", "AXISBANK.NS", "ADANIPORTS.NS", "ULTRACEMCO.NS", "POWERGRID.NS", 
-            "BAJAJFINSV.NS", "M&M.NS", "WIPRO.NS", "COALINDIA.NS", "NESTLEIND.NS", 
-            "IOC.NS", "JSWSTEEL.NS", "TATASTEEL.NS", "LTIM.NS", "SBILIFE.NS", 
-            "HDFCLIFE.NS", "GRASIM.NS", "BRITANNIA.NS", "TECHM.NS", "HINDALCO.NS", 
-            "DIVISLAB.NS", "EICHERMOT.NS", "INDUSINDBK.NS", "BPCL.NS", "CIPLA.NS", 
-            "APOLLOHOSP.NS", "TATACONSUM.NS", "UPL.NS", "HEROMOTOCO.NS", "DRREDDY.NS"
-        ]
+        # Import the utility function
+        from nse_utils import get_nifty50_tickers
+        
+        # Fetch current NIFTY 50 tickers dynamically
+        tickers = get_nifty50_tickers()
         
         # Fetch data using yfinance
         # We use '1d' period to get the latest close. 
@@ -154,6 +157,96 @@ def market_data():
 
     except Exception as e:
         print(f"Error fetching market data: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/ml-insights', methods=['POST'])
+def ml_insights():
+    try:
+        data = request.json
+        tickers = data.get('tickers', [])
+        
+        if not tickers:
+            return jsonify({'error': 'No tickers provided'}), 400
+            
+        # Fetch data for ML (need longer history for training)
+        # Fetch 2 years of data
+        print(f"Fetching ML data for {tickers}...")
+        df = yf.download(tickers, period="2y", progress=False)
+        
+        if 'Adj Close' in df.columns:
+            df = df['Adj Close']
+        elif 'Close' in df.columns:
+            df = df['Close']
+            
+        # Handle single ticker case (Series -> DataFrame)
+        if len(tickers) == 1 and isinstance(df, pd.Series):
+            df = df.to_frame(name=tickers[0])
+            
+        # Initialize ML Engine
+        ml_engine = MLEngine(df)
+        
+        results = {}
+        
+        # Parallel Execution using ThreadPoolExecutor
+        # This simulates a "Serverless" scatter-gather pattern where each model run 
+        # could ideally be a separate cloud function invocation.
+        import concurrent.futures
+        
+        # Helper functions for parallel execution
+        def run_garch(ticker):
+            try:
+                return ticker, ml_engine.forecast_volatility(ticker)
+            except Exception as e:
+                print(f"GARCH error for {ticker}: {e}")
+                return ticker, {"error": str(e)}
+
+        def run_lstm(ticker):
+            try:
+                return ticker, ml_engine.predict_returns_lstm(ticker)
+            except Exception as e:
+                print(f"LSTM error for {ticker}: {e}")
+                return ticker, {"error": str(e)}
+
+        # 1. Volatility Forecasting (GARCH) - Parallel
+        vol_forecasts = {}
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future_to_ticker = {executor.submit(run_garch, t): t for t in tickers}
+            for future in concurrent.futures.as_completed(future_to_ticker):
+                ticker, res = future.result()
+                vol_forecasts[ticker] = res
+        results['volatility_forecasts'] = vol_forecasts
+        
+        # 2. Return Prediction (LSTM) - Parallel
+        lstm_predictions = {}
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future_to_ticker = {executor.submit(run_lstm, t): t for t in tickers}
+            for future in concurrent.futures.as_completed(future_to_ticker):
+                ticker, res = future.result()
+                lstm_predictions[ticker] = res
+        results['return_predictions'] = lstm_predictions
+        
+        # 3. Regime Detection (HMM)
+        regimes = {}
+        for ticker in tickers:
+            try:
+                regimes[ticker] = ml_engine.detect_market_regime(ticker)
+            except Exception as e:
+                print(f"HMM error for {ticker}: {e}")
+                regimes[ticker] = {"error": str(e)}
+        results['market_regimes'] = regimes
+        
+        # 4. Clustering (K-Means)
+        if len(tickers) >= 3:
+            try:
+                results['clustering'] = ml_engine.cluster_assets(n_clusters=min(3, len(tickers)))
+            except Exception as e:
+                print(f"Clustering error: {e}")
+                results['clustering'] = {"error": str(e)}
+        
+        return jsonify(results)
+
+    except Exception as e:
+        print(f"ML API Error: {e}")
         return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':

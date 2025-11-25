@@ -86,21 +86,77 @@
                             <button type="button" class="remove-ticker" onclick="removeTicker(this)">×</button>
                         </div>
                     </div>
+
                     <button type="button" id="addTickerBtn" class="secondary-btn">+ Add Asset</button>
 
-                    <button type="submit" class="primary-btn">Run Simulation</button>
+                    <div style="display: flex; gap: 1rem; margin-top: 1rem;">
+                        <button type="submit" class="primary-btn" style="flex: 1;">Run Simulation</button>
+                        <button type="button" id="mlInsightsBtn" class="secondary-btn"
+                            style="flex: 1; background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); border: none;">✨
+                            AI Insights</button>
+                    </div>
                 </form>
             </div>
 
             <div class="results-section hidden" id="resultsSection">
+                <h2 style="color: #e2e8f0; margin-bottom: 1rem;">Risk Analysis Results</h2>
+
+                <!-- VaR/CVaR at Multiple Confidence Levels -->
+                <h3 style="color: #94a3b8; font-size: 1rem; margin-bottom: 0.5rem;">Value at Risk & Expected Shortfall
+                </h3>
                 <div class="metrics-grid">
                     <div class="metric-card glass-panel">
-                        <h3>Value at Risk (95%)</h3>
+                        <h3>VaR (90%)</h3>
+                        <p id="var90Value">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>CVaR (90%)</h3>
+                        <p id="cvar90Value">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>VaR (95%)</h3>
                         <p id="varValue">--</p>
                     </div>
                     <div class="metric-card glass-panel">
-                        <h3>Expected Shortfall (95%)</h3>
+                        <h3>CVaR (95%)</h3>
                         <p id="cvarValue">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>VaR (99%)</h3>
+                        <p id="var99Value">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>CVaR (99%)</h3>
+                        <p id="cvar99Value">--</p>
+                    </div>
+                </div>
+
+                <!-- Advanced Risk Metrics -->
+                <h3 style="color: #94a3b8; font-size: 1rem; margin: 1.5rem 0 0.5rem 0;">Advanced Risk Metrics</h3>
+                <div class="metrics-grid">
+                    <div class="metric-card glass-panel">
+                        <h3>Max Drawdown</h3>
+                        <p id="maxDrawdownValue">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>Calmar Ratio</h3>
+                        <p id="calmarValue">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>Sortino Ratio</h3>
+                        <p id="sortinoValue">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>Omega Ratio</h3>
+                        <p id="omegaValue">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>Sharpe Ratio</h3>
+                        <p id="sharpeValue">--</p>
+                    </div>
+                    <div class="metric-card glass-panel">
+                        <h3>Expected Return</h3>
+                        <p id="expectedReturnValue">--</p>
                     </div>
                 </div>
 
@@ -134,6 +190,36 @@
                         <table id="correlationTable" class="correlation-table">
                             <!-- Populated by JS -->
                         </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="results-section hidden" id="mlSection">
+                <h2 style="color: #e2e8f0; margin-bottom: 1rem;">🤖 AI/ML Market Insights</h2>
+
+                <div class="metrics-grid">
+                    <!-- Populated by JS -->
+                </div>
+
+                <div class="insights-grid" style="margin-top: 1.5rem;">
+                    <div class="glass-panel">
+                        <h3>Volatility Forecast (GARCH)</h3>
+                        <div class="chart-container-small">
+                            <canvas id="volatilityChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="glass-panel">
+                        <h3>Price Prediction (LSTM)</h3>
+                        <div class="chart-container-small">
+                            <canvas id="predictionChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="glass-panel full-width" style="margin-top: 1.5rem;">
+                    <h3>Market Regimes & Clustering</h3>
+                    <div id="mlTextInsights" style="color: #cbd5e1; line-height: 1.6;">
+                        <!-- Text insights populated by JS -->
                     </div>
                 </div>
             </div>

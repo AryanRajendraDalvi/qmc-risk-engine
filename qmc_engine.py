@@ -86,11 +86,25 @@ class QMCRiskEngine:
         # If quantities are provided, calculate weights and capital
         if self.quantities is not None:
             last_prices = self.data.iloc[-1].values
+            
+            # Validate that we have valid prices (no NaN values)
+            if np.any(np.isnan(last_prices)):
+                nan_indices = np.where(np.isnan(last_prices))[0]
+                nan_tickers = [self.tickers[i] for i in nan_indices]
+                raise ValueError(f"Unable to fetch valid price data for tickers: {nan_tickers}. Please check if these tickers are valid and have recent trading data.")
+            
             current_values = last_prices * self.quantities
             self.capital = np.sum(current_values)
             self.weights = current_values / self.capital
             print(f"Calculated Capital: {self.capital}")
             print(f"Calculated Weights: {self.weights}")
+        else:
+            # Also validate for weights-based portfolios
+            last_prices = self.data.iloc[-1].values
+            if np.any(np.isnan(last_prices)):
+                nan_indices = np.where(np.isnan(last_prices))[0]
+                nan_tickers = [self.tickers[i] for i in nan_indices]
+                raise ValueError(f"Unable to fetch valid price data for tickers: {nan_tickers}. Please check if these tickers are valid and have recent trading data.")
         
         print("Data fetched and processed.")
 
@@ -169,6 +183,10 @@ class QMCRiskEngine:
         
         simulated_prices = last_prices_expanded * np.exp(cum_log_returns)
         
+        # Populate the paths array with initial prices and simulated prices
+        paths[:, 0, :] = last_prices  # Already set above, but being explicit
+        paths[:, 1:, :] = simulated_prices  # This was the missing line!
+        
         # We only care about the final prices for P&L usually, but let's store the final ones
         final_prices = simulated_prices[:, -1, :]
         
@@ -217,6 +235,123 @@ class QMCRiskEngine:
         cvar = abs(sorted_pnl[:index].mean())
         
         return var, cvar
+    
+    def calculate_max_drawdown(self):
+        """
+        Calculate maximum drawdown from simulated portfolio paths.
+        Maximum drawdown is the largest peak-to-trough decline.
+        """
+        if self.simulated_paths is None or len(self.simulated_paths) == 0:
+            return 0.0
+        
+        max_drawdowns = []
+        for path in self.simulated_paths:
+            # Calculate running maximum
+            running_max = np.maximum.accumulate(path)
+            # Calculate drawdown at each point
+            drawdown = (path - running_max) / running_max
+            # Get maximum drawdown (most negative)
+            max_drawdowns.append(np.min(drawdown))
+        
+        # Return average max drawdown across all paths
+        return abs(np.mean(max_drawdowns))
+    
+    def calculate_sortino_ratio(self, target_return=0, risk_free_rate=0.0):
+        """
+        Calculate Sortino Ratio - return adjusted for downside risk only.
+        Uses annualized returns and downside deviation.
+        
+        Args:
+            target_return: Minimum acceptable return (default 0)
+            risk_free_rate: Risk-free rate for excess return calculation
+        """
+        if self.mean_returns is None or self.weights is None:
+            return 0.0
+        
+        # Annualized portfolio return (252 trading days)
+        portfolio_return = np.sum(self.mean_returns * self.weights) * 252
+        
+        # Calculate downside deviation
+        # Only consider returns below target
+        portfolio_daily_returns = self.log_returns @ self.weights
+        downside_returns = portfolio_daily_returns[portfolio_daily_returns < target_return]
+        
+        if len(downside_returns) == 0:
+            return float('inf')  # No downside risk
+        
+        downside_deviation = np.std(downside_returns) * np.sqrt(252)
+        
+        if downside_deviation == 0:
+            return float('inf')
+        
+        sortino_ratio = (portfolio_return - risk_free_rate) / downside_deviation
+        return sortino_ratio
+    
+    def calculate_omega_ratio(self, threshold=0):
+        """
+        Calculate Omega Ratio - probability weighted ratio of gains vs losses.
+        Omega = E[max(R - threshold, 0)] / E[max(threshold - R, 0)]
+        
+        Args:
+            threshold: Return threshold (default 0)
+        """
+        if self.pnl is None:
+            return 0.0
+        
+        # Calculate returns from P&L
+        returns = self.pnl / self.capital if self.capital > 0 else self.pnl
+        
+        # Gains above threshold
+        gains = returns[returns > threshold] - threshold
+        # Losses below threshold
+        losses = threshold - returns[returns < threshold]
+        
+        if len(losses) == 0 or np.sum(losses) == 0:
+            return float('inf')  # No losses
+        
+        omega_ratio = np.sum(gains) / np.sum(losses)
+        return omega_ratio
+    
+    def get_all_risk_metrics(self):
+        """
+        Calculate comprehensive risk metrics at multiple confidence levels.
+        Returns dictionary with all risk measures.
+        """
+        if self.pnl is None:
+            raise ValueError("Simulation must be run before calculating metrics.")
+        
+        # Calculate VaR and CVaR at multiple confidence levels
+        var_90, cvar_90 = self.get_metrics(0.90)
+        var_95, cvar_95 = self.get_metrics(0.95)
+        var_99, cvar_99 = self.get_metrics(0.99)
+        
+        # Calculate advanced metrics
+        max_dd = self.calculate_max_drawdown()
+        sortino = self.calculate_sortino_ratio()
+        omega = self.calculate_omega_ratio()
+        
+        # Get portfolio stats
+        stats = self.get_portfolio_stats()
+        expected_return = stats.get('expected_return', 0)
+        
+        # Calculate Calmar Ratio (Return / Max Drawdown)
+        calmar_ratio = expected_return / max_dd if max_dd > 0 else 0
+        
+        return {
+            'var_90': var_90,
+            'cvar_90': cvar_90,
+            'var_95': var_95,
+            'cvar_95': cvar_95,
+            'var_99': var_99,
+            'cvar_99': cvar_99,
+            'max_drawdown': max_dd,
+            'calmar_ratio': calmar_ratio,
+            'sortino_ratio': sortino,
+            'omega_ratio': omega,
+            'expected_return': expected_return,
+            'volatility': stats.get('volatility', 0),
+            'sharpe_ratio': stats.get('sharpe_ratio', 0)
+        }
 
     def get_portfolio_stats(self):
         """
